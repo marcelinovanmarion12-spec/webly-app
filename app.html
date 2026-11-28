@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Webly — Build a website</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<svg class="deco deco-a" viewBox="0 0 220 160" aria-hidden="true"><rect x="8" y="8" width="204" height="144" rx="10"/><line x1="8" y1="38" x2="212" y2="38"/><circle cx="26" cy="23" r="4"/><circle cx="42" cy="23" r="4"/><circle cx="58" cy="23" r="4"/><rect x="26" y="56" width="90" height="12" rx="3"/><rect x="26" y="78" width="140" height="8" rx="3"/><rect x="26" y="94" width="120" height="8" rx="3"/><rect x="26" y="116" width="54" height="20" rx="5" class="fill"/></svg>
+<svg class="deco deco-b" viewBox="0 0 220 160" aria-hidden="true"><rect x="8" y="8" width="204" height="144" rx="10"/><line x1="8" y1="38" x2="212" y2="38"/><circle cx="26" cy="23" r="4"/><circle cx="42" cy="23" r="4"/><circle cx="58" cy="23" r="4"/><rect x="26" y="52" width="76" height="86" rx="6"/><rect x="114" y="52" width="82" height="38" rx="6"/><rect x="114" y="100" width="82" height="38" rx="6" class="fill"/></svg>
+<header class="top">
+  <span class="brand">WEBLY</span>
+  <div class="acct"><span id="who"></span><button type="button" class="ghost" id="logout">Log out</button></div>
+</header>
+
+<!-- HOME: only the prompt -->
+<main id="home">
+  <p class="tag">Describe it — get a website</p>
+  <h1>What should we build?</h1>
+  <div class="tabs"><span class="tab">Web App</span></div>
+  <form id="home-form" class="prompt">
+    <textarea id="home-input" rows="4" placeholder="Describe your idea, let’s bring it to life…" aria-label="Describe your website"></textarea>
+    <div class="prompt-foot"><span></span><button type="submit" id="home-send" aria-label="Build" disabled>Build</button></div>
+  </form>
+  <div class="ideas">
+    <button type="button" data-p="Make a sports club website with a weekly schedule that visitors or I can fill in">Sports club with a schedule</button>
+    <button type="button" data-p="Make a portfolio website for a photographer with a gallery and contact form">Photographer portfolio</button>
+    <button type="button" data-p="Make a landing page for a coffee shop with a menu and opening hours">Coffee shop page</button>
+  </div>
+</main>
+
+<!-- BUILDER: chat left, site right -->
+<div id="builder" hidden>
+  <aside class="chat">
+    <div class="msgs" id="msgs" aria-live="polite"></div>
+    <form id="chat-form" class="prompt small">
+      <textarea id="chat-input" rows="2" placeholder="Ask for a change…" aria-label="Ask for a change"></textarea>
+      <div class="prompt-foot"><button type="button" class="ghost" id="new">New site</button><button type="submit" id="chat-send" aria-label="Send" disabled>Send</button></div>
+    </form>
+  </aside>
+  <section class="stage">
+    <div class="bar">
+      <div class="seg"><button type="button" id="b-prev" aria-pressed="true">Preview</button><button type="button" id="b-code" aria-pressed="false">Code</button></div>
+      <span class="grow"></span>
+      <button type="button" class="ghost" id="open" disabled>Open in new tab</button>
+      <button type="button" class="ghost" id="download" disabled>Download</button>
+    </div>
+    <div class="view" id="view">
+      <div class="empty" id="empty"><b>No site yet</b><span>Your website will appear here.</span></div>
+      <iframe id="frame" title="Your website" sandbox="allow-scripts allow-forms allow-modals" hidden></iframe>
+      <pre id="code" hidden></pre>
+    </div>
+  </section>
+</div>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>
