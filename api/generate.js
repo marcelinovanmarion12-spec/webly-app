@@ -4,7 +4,7 @@
 const FIREBASE_KEY = process.env.FIREBASE_API_KEY || "AIzaSyCKLZ_SAxbKAbZ_yYBV1lbdDaw_b5A8I8o";
 const MODEL = process.env.GEMINI_MODEL || "gemini-3.8-flash";
 const FALLBACK = process.env.GEMINI_FALLBACK_MODEL || "gemini-3.5-flash";
-const BUDGET_MS = 54000;
+const BUDGET_MS = 270000; // up to 4.5 minutes (vercel.json allows 300 seconds)
 
 const SYSTEM = `You are Webly, an expert web designer and developer. You build complete websites from a short description.
 Rules:
@@ -13,7 +13,7 @@ Rules:
 - You may load Google Fonts with a <link>. Do not use external images; use CSS, inline SVG or emoji for visuals.
 - Make it beautiful, modern and responsive (mobile first), with real, specific copy that fits the idea. Never use lorem ipsum.
 - If the user wants something they can fill in (a schedule, a list, a form), make it work with JavaScript and save the data in localStorage inside try/catch.
-- Keep the document compact (under about 350 lines) so it finishes quickly.
+- Build exactly what the user asks for, however big or complex, and always finish the whole document. Write efficient code and do not repeat yourself.
 - If you are given the current site and a change request, return the full updated document with only the requested changes.`;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -50,7 +50,7 @@ module.exports = async (req, res) => {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), Math.max(1000, left()));
     try {
-      const generationConfig = { maxOutputTokens: 10000, temperature: 0.8 };
+      const generationConfig = { maxOutputTokens: 24000, temperature: 0.8 };
       if (withThinking) generationConfig.thinkingConfig = { thinkingLevel: "low" };
       const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
         method: "POST", signal: ctrl.signal,
@@ -79,8 +79,8 @@ module.exports = async (req, res) => {
   try {
     let out = await call(MODEL);
     // Google says "high demand" with a 503: wait a moment and try again, then try the backup model.
-    if (!out.r.ok && busy(out.r.status) && left() > 20000) { await sleep(1500); out = await call(MODEL); }
-    if (!out.r.ok && (busy(out.r.status) || out.r.status === 404) && FALLBACK && FALLBACK !== MODEL && left() > 15000) {
+    if (!out.r.ok && busy(out.r.status) && left() > 60000) { await sleep(1500); out = await call(MODEL); }
+    if (!out.r.ok && (busy(out.r.status) || out.r.status === 404) && FALLBACK && FALLBACK !== MODEL && left() > 60000) {
       try { const f = await call(FALLBACK); if (f.r.ok) out = f; } catch (_) {}
     }
 
@@ -94,10 +94,10 @@ module.exports = async (req, res) => {
     let html = parts.map((p) => p.text || "").join("").trim();
     html = html.replace(/^```(?:html)?\s*/i, "").replace(/```\s*$/, "").trim();
     if (!html.includes("<")) return res.status(502).json({ error: "The AI did not return a website. Try again." });
-    if (!/<\/html>/i.test(html)) return res.status(502).json({ error: "The site came out too long. Ask for something simpler and try again." });
+    if (!/<\/html>/i.test(html)) return res.status(502).json({ error: "The site was cut off because it was very long. Try again, or ask for fewer sections." });
     return res.status(200).json({ html });
   } catch (e) {
-    if (e && e.name === "AbortError") return res.status(504).json({ error: "The AI took too long. Ask for a simpler site and try again." });
+    if (e && e.name === "AbortError") return res.status(504).json({ error: "The AI took too long. Try again, or ask for a slightly smaller site." });
     return res.status(502).json({ error: "Could not reach the AI service. Try again." });
   }
 };
