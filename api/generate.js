@@ -10,7 +10,7 @@ Rules:
 - You may load Google Fonts with a <link>. Do not use external images; use CSS, inline SVG or emoji for visuals.
 - Make it beautiful, modern and responsive (mobile first), with real, specific copy that fits the idea. Never use lorem ipsum.
 - If the user wants something they can fill in (a schedule, a list, a form), make it work with JavaScript and save the data in localStorage inside try/catch.
-- Keep the document compact (under about 450 lines) so it finishes quickly.
+- Keep the document compact (under about 350 lines) so it finishes quickly.
 - If you are given the current site and a change request, return the full updated document with only the requested changes.`;
 
 module.exports = async (req, res) => {
@@ -38,20 +38,35 @@ module.exports = async (req, res) => {
     ? `Current site:\n${currentHtml.slice(0, 120000)}\n\nChange request: ${prompt}`
     : `Build this website: ${prompt}`;
 
+  const ask = async (withThinking) => {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 52000);
+    try {
+      const generationConfig = { maxOutputTokens: 10000, temperature: 0.8 };
+      if (withThinking) generationConfig.thinkingConfig = { thinkingLevel: "low" };
+      const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`, {
+        method: "POST", signal: ctrl.signal,
+        headers: { "Content-Type": "application/json", "x-goog-api-key": process.env.GEMINI_API_KEY },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: SYSTEM }] },
+          contents: [{ role: "user", parts: [{ text: content }] }],
+          generationConfig
+        })
+      });
+      const text = await r.text();
+      let data = {};
+      try { data = JSON.parse(text); } catch (_) {}
+      return { r, data, text };
+    } finally { clearTimeout(timer); }
+  };
+
   try {
-    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "x-goog-api-key": process.env.GEMINI_API_KEY },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: SYSTEM }] },
-        contents: [{ role: "user", parts: [{ text: content }] }],
-        generationConfig: { maxOutputTokens: 12000, temperature: 0.8 }
-      })
-    });
-    const data = await r.json();
+    let { r, data, text } = await ask(true);
+    // If the model does not understand the "thinking" setting, try again without it.
+    if (!r.ok && r.status === 400 && /think/i.test((data.error && data.error.message) || text)) ({ r, data, text } = await ask(false));
     if (!r.ok) {
       if (r.status === 429) return res.status(429).json({ error: "Too many requests right now. Wait a minute and try again." });
-      return res.status(502).json({ error: (data.error && data.error.message) || "The AI service returned an error." });
+      return res.status(502).json({ error: (data.error && data.error.message) || ("The AI service returned an error (" + r.status + ").") });
     }
     const parts = (data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts) || [];
     let html = parts.map((p) => p.text || "").join("").trim();
@@ -60,6 +75,7 @@ module.exports = async (req, res) => {
     if (!/<\/html>/i.test(html)) return res.status(502).json({ error: "The site came out too long. Ask for something simpler and try again." });
     return res.status(200).json({ html });
   } catch (e) {
+    if (e && e.name === "AbortError") return res.status(504).json({ error: "The AI took too long. Ask for a simpler site and try again." });
     return res.status(502).json({ error: "Could not reach the AI service. Try again." });
   }
 };
