@@ -1,7 +1,10 @@
 // Vercel serverless function: turns a prompt into a website using Google Gemini (free tier available).
 // Needs the environment variable GEMINI_API_KEY (Vercel → Settings → Environment Variables).
+// Optional: GEMINI_MODEL (main model) and GEMINI_FALLBACK_MODEL (used when the main model is busy).
 const FIREBASE_KEY = process.env.FIREBASE_API_KEY || "AIzaSyCKLZ_SAxbKAbZ_yYBV1lbdDaw_b5A8I8o";
-const MODEL = process.env.GEMINI_MODEL || "gemini-2.5-flash";
+const MODEL = process.env.GEMINI_MODEL || "gemini-3.8-flash";
+const FALLBACK = process.env.GEMINI_FALLBACK_MODEL || "gemini-3.5-flash";
+const BUDGET_MS = 54000;
 
 const SYSTEM = `You are Webly, an expert web designer and developer. You build complete websites from a short description.
 Rules:
@@ -12,6 +15,8 @@ Rules:
 - If the user wants something they can fill in (a schedule, a list, a form), make it work with JavaScript and save the data in localStorage inside try/catch.
 - Keep the document compact (under about 350 lines) so it finishes quickly.
 - If you are given the current site and a change request, return the full updated document with only the requested changes.`;
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 module.exports = async (req, res) => {
   if (req.method !== "POST") return res.status(405).json({ error: "Method not allowed" });
@@ -38,13 +43,16 @@ module.exports = async (req, res) => {
     ? `Current site:\n${currentHtml.slice(0, 120000)}\n\nChange request: ${prompt}`
     : `Build this website: ${prompt}`;
 
-  const ask = async (withThinking) => {
+  const t0 = Date.now();
+  const left = () => BUDGET_MS - (Date.now() - t0);
+
+  const ask = async (model, withThinking) => {
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 52000);
+    const timer = setTimeout(() => ctrl.abort(), Math.max(1000, left()));
     try {
       const generationConfig = { maxOutputTokens: 10000, temperature: 0.8 };
       if (withThinking) generationConfig.thinkingConfig = { thinkingLevel: "low" };
-      const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`, {
+      const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
         method: "POST", signal: ctrl.signal,
         headers: { "Content-Type": "application/json", "x-goog-api-key": process.env.GEMINI_API_KEY },
         body: JSON.stringify({
@@ -60,12 +68,26 @@ module.exports = async (req, res) => {
     } finally { clearTimeout(timer); }
   };
 
-  try {
-    let { r, data, text } = await ask(true);
+  const call = async (model) => {
+    let out = await ask(model, true);
     // If the model does not understand the "thinking" setting, try again without it.
-    if (!r.ok && r.status === 400 && /think/i.test((data.error && data.error.message) || text)) ({ r, data, text } = await ask(false));
+    if (!out.r.ok && out.r.status === 400 && /think/i.test((out.data.error && out.data.error.message) || out.text)) out = await ask(model, false);
+    return out;
+  };
+  const busy = (s) => s === 500 || s === 503;
+
+  try {
+    let out = await call(MODEL);
+    // Google says "high demand" with a 503: wait a moment and try again, then try the backup model.
+    if (!out.r.ok && busy(out.r.status) && left() > 20000) { await sleep(1500); out = await call(MODEL); }
+    if (!out.r.ok && (busy(out.r.status) || out.r.status === 404) && FALLBACK && FALLBACK !== MODEL && left() > 15000) {
+      try { const f = await call(FALLBACK); if (f.r.ok) out = f; } catch (_) {}
+    }
+
+    const { r, data } = out;
     if (!r.ok) {
       if (r.status === 429) return res.status(429).json({ error: "Too many requests right now. Wait a minute and try again." });
+      if (busy(r.status)) return res.status(503).json({ error: "Google’s AI is very busy right now. Wait a minute and press Build again." });
       return res.status(502).json({ error: (data.error && data.error.message) || ("The AI service returned an error (" + r.status + ").") });
     }
     const parts = (data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts) || [];
