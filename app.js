@@ -76,7 +76,7 @@ async function generate(prompt) {
     try { data = await res.json(); } catch (_) {}
     if (!res.ok || !data.html) throw new Error(data.error || (res.status === 404
       ? "The AI part only runs once the site is on Vercel. Deploy it, then try again."
-      : "Something went wrong. Try again."));
+      : "The server stopped (error " + res.status + "). It probably took too long. Try a simpler idea, or try again."));
     setSite(data.html);
     wait.classList.remove("dots");
     wait.textContent = "Your site is ready. Tell me what you want to change.";
