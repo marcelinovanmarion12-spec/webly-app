@@ -6,6 +6,9 @@
     },
     "api/aiimage.js": {
       "maxDuration": 60
+    },
+    "api/horde.js": {
+      "maxDuration": 30
     }
   },
   "rewrites": [
