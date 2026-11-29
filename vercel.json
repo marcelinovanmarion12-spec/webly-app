@@ -1,0 +1,40 @@
+{
+  "cleanUrls": true,
+  "functions": {
+    "api/generate.js": {
+      "maxDuration": 300
+    },
+    "api/aiimage.js": {
+      "maxDuration": 60
+    }
+  },
+  "rewrites": [
+    {
+      "source": "/s/:name",
+      "destination": "/api/site?name=:name"
+    },
+    {
+      "source": "/(.*)",
+      "has": [
+        {
+          "type": "host",
+          "value": "(?<name>[a-z0-9-]+)\\.webly\\.app"
+        }
+      ],
+      "destination": "/api/site?name=:name"
+    }
+  ],
+  "redirects": [
+    {
+      "source": "/",
+      "has": [
+        {
+          "type": "host",
+          "value": "webly.app"
+        }
+      ],
+      "destination": "/login",
+      "permanent": false
+    }
+  ]
+}
