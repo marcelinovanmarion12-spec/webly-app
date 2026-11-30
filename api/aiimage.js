@@ -27,15 +27,10 @@ function friendly(status, msg) {
   return ("Google said: " + m).slice(0, 220);
 }
 
-// Two free models on your own Cloudflare account:
-//  - SDXL-Lightning (beta, listed at $0.00 per step): fast, so it makes the normal pictures.
-//  - FLUX.1 schnell (counts against the 10,000 free neurons per day): best quality, so it makes the hero picture.
+// FLUX.1 schnell on your own Cloudflare account (counts against the 10,000 free neurons per day).
+// When the allowance is used up, the page falls back to the free AI Horde queue (api/horde.js).
 const CF = {
-  flux: { path: "@cf/black-forest-labs/flux-1-schnell", bodies: (q) => [{ prompt: `Photorealistic professional photograph, ${q}. Natural lighting, sharp focus, rich detail, shot on a full-frame camera with an 85mm lens, shallow depth of field, high resolution. No text, no letters, no watermark.`, steps: Math.min(8, Math.max(1, Number(process.env.IMAGE_STEPS) || 4)) }] },
-  light: { path: "@cf/bytedance/stable-diffusion-xl-lightning", bodies: (q) => {
-    const prompt = `photorealistic photo, ${q}, natural light, sharp focus, high detail, professional photography`.slice(0, 230);
-    return [{ prompt, negative_prompt: "text, letters, watermark, logo, blurry, low quality, cartoon, deformed", width: 1024, height: 576, num_steps: 4, guidance: 1.5 }, { prompt, num_steps: 4 }];
-  } }
+  flux: { path: "@cf/black-forest-labs/flux-1-schnell", bodies: (q) => [{ prompt: `Photorealistic professional photograph, ${q}. Natural lighting, sharp focus, rich detail, shot on a full-frame camera with an 85mm lens, shallow depth of field, high resolution. No text, no letters, no watermark.`, steps: Math.min(8, Math.max(1, Number(process.env.IMAGE_STEPS) || 4)) }] }
 };
 async function cloudflare(kind, q) {
   const id = process.env.CLOUDFLARE_ACCOUNT_ID, tk = process.env.CLOUDFLARE_API_TOKEN;
@@ -103,7 +98,7 @@ module.exports = async (req, res) => {
   const deadline = Date.now() + 55000;
   // Free route first: your own Cloudflare account. The hero picture gets FLUX (best), the others SDXL-Lightning (free).
   let cfNote = "";
-  const order = (req.body || {}).hero ? ["flux", "light"] : ["light", "flux"];
+  const order = ["flux"];
   for (const kind of order) {
     try {
       const c = await cloudflare(kind, q);
@@ -112,7 +107,7 @@ module.exports = async (req, res) => {
       if (c.err && !cfNote.includes(c.err)) cfNote += c.err + " ";
     } catch (_) { if (!cfNote.includes("Could not reach")) cfNote += "Could not reach Cloudflare. "; }
   }
-  if (process.env.IMAGE_PROVIDER === "cloudflare") return res.status(502).json({ error: cfNote.trim() });
+  if (process.env.IMAGE_PROVIDER === "cloudflare") return res.status(502).json({ horde: true, error: cfNote.trim() });
   // Free backup: Pollinations.
   let pNote = "";
   if (process.env.POLLINATIONS_API_KEY) try {
@@ -121,7 +116,7 @@ module.exports = async (req, res) => {
     pNote = (p.err || "") + " ";
   } catch (_) { pNote = "Pollinations could not be reached. "; }
   // Google's image models need billing, so they are only tried when you ask for it.
-  if (process.env.IMAGE_PROVIDER !== "google") return res.status(502).json({ error: ("The free image AIs are busy or used up for now. " + cfNote + pNote + "Try again in a minute.").replace(/The free image AI is not set up yet: add CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN in Vercel\. /, "") });
+  if (process.env.IMAGE_PROVIDER !== "google") return res.status(502).json({ horde: true, error: ("The free image AIs are busy or used up for now. " + cfNote + pNote + "Try again in a minute.").replace(/The free image AI is not set up yet: add CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN in Vercel\. /, "") });
 
   const env = (process.env.IMAGE_MODEL || "").split(",").map((s) => s.trim()).filter(Boolean);
   const models = [...new Set([...env, ...(await discover()), ...DEFAULTS])].slice(0, 5);
