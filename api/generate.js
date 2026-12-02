@@ -2,11 +2,33 @@
 // The website is STREAMED back piece by piece, so the page can show it while it is being written.
 // If a model is busy or silent, the next model is tried automatically.
 // Needs the environment variable GEMINI_API_KEY (Vercel → Settings → Environment Variables).
-// Optional: GEMINI_MODEL (main model) and GEMINI_FALLBACK_MODEL (one or more backup models, separated by commas).
+// Optional: GEMINI_MODEL (one or more preferred models, separated by commas). Leave empty to let the server pick working models itself.
 const FIREBASE_KEY = process.env.FIREBASE_API_KEY || "AIzaSyCKLZ_SAxbKAbZ_yYBV1lbdDaw_b5A8I8o";
-const MODEL = process.env.GEMINI_MODEL || "gemini-3.8-flash";
-const BACKUPS = (process.env.GEMINI_FALLBACK_MODEL || "gemini-3.5-flash,gemini-3.1-flash-lite").split(",").map((s) => s.trim()).filter(Boolean);
-const MODELS = [MODEL, ...BACKUPS.filter((m) => m !== MODEL)];
+
+// Models are discovered from Google itself, so a wrong or retired model name can never break the builder.
+const PREFERRED = (process.env.GEMINI_MODEL || "").split(",").map((s) => s.trim()).filter(Boolean);
+let MODELS = [...PREFERRED, "gemini-2.5-flash", "gemini-2.5-flash-lite"];
+let modelCache;
+async function pickModels() {
+  if (modelCache) return modelCache;
+  let found = [];
+  try {
+    const r = await fetch("https://generativelanguage.googleapis.com/v1beta/models?pageSize=200", {
+      headers: { "x-goog-api-key": process.env.GEMINI_API_KEY }, signal: AbortSignal.timeout(8000)
+    });
+    const d = await r.json();
+    const ver = (n) => parseFloat((n.match(/gemini-(\d+(?:\.\d+)?)/) || [])[1]) || 0;
+    found = (d.models || [])
+      .filter((m) => (m.supportedGenerationMethods || []).includes("streamGenerateContent"))
+      .map((m) => m.name.replace(/^models\//, ""))
+      .filter((n) => /flash/.test(n) && !/image|tts|live|audio|embedding|thinking|exp/.test(n))
+      .sort((a, b) => (/lite/.test(a) - /lite/.test(b)) || ver(b) - ver(a))
+      .slice(0, 3);
+  } catch (_) {}
+  modelCache = [...new Set([...PREFERRED, ...found, "gemini-2.5-flash", "gemini-2.5-flash-lite"])];
+  return modelCache;
+}
+
 const BUDGET_MS = 285000;                                              // vercel.json allows 300 seconds
 const FIRST_TOKEN_MS = Number(process.env.WEBLY_FIRST_TOKEN_MS) || 70000; // a silent model is dropped after this
 const STALL_MS = 60000;                                                // a stream that goes silent this long is ended
@@ -19,6 +41,7 @@ Design system: define CSS variables for colours, a fluid type scale with clamp()
 Content depth: invent believable, specific details: real-sounding product, menu, class or service names, prices, opening hours, 3 testimonials with first names, 4 FAQ answers and a clear contact section. Headlines are short and punchy; body copy is concrete.
 Blueprints: store = featured collection grid with prices and a Buy now button on every product, size picker, newsletter; restaurant = menu tabs, opening hours, reservation form; portfolio = project grid with lightbox, about, contact; club, studio or school = timetable grid, pricing plans, trainers; app or SaaS = features, how it works, pricing, FAQ.
 Selling: for any site that sells products, packages, tickets or classes, give every item its own button class="buy" with a data-product attribute (a unique, readable name) and a data-price attribute (a number such as 79.00), and show the price on the card. Do not build a cart or a checkout form: the site owner connects real payment links to these buttons, so keep them plain buttons.
+Links: all navigation links must be in-page anchors like href="#about". Never link to "/", "/login" or other pages of a website that does not exist.
 Interactivity: add small, working JavaScript: mobile menu, smooth scroll, tabs or filters, FAQ accordions, lightbox, form validation with a success message.
 Images: never invent image URLs. For every photo write src="webly:<3 to 10 word English description: subject, setting, lighting, mood>" (for example src="webly:model in black oversized hoodie on a rainy city street at dusk") or background-image:url(webly:...). Use 4 to 6 specific, realistic photos with good alt text, never more than 6; for every other visual use CSS gradients, patterns or inline SVG illustrations. Every photo is made by an AI image model, so put the hero image first and describe each one like a photographer would. Keep existing src values such as asset:2 or img:abc123def456 exactly as they are unless the user asks to change that picture. Use inline SVG or emoji for logos and icons.
 Attachments: images the user attached are labelled like asset:1; use them exactly as src="asset:1" where they fit (logo, product, hero). Read attached documents, audio and video and use their information. Links the user gives: use them as links, or embed YouTube/Vimeo as an <iframe>. If told to remove or change something, do it.
@@ -62,6 +85,8 @@ module.exports = async (req, res) => {
   const { prompt, currentHtml, files, answers, mode } = req.body || {};
   if (typeof prompt !== "string" || !prompt.trim() || prompt.length > 4000)
     return res.status(400).json({ error: "Write a short description of the site you want." });
+
+  MODELS = await pickModels();
 
   let content = typeof currentHtml === "string" && currentHtml
     ? `Current site:\n${currentHtml.slice(0, 120000)}\n\nChange request: ${prompt}`
@@ -175,12 +200,12 @@ module.exports = async (req, res) => {
         st.first = extract(st, value);
       }
       clearTimeout(timer);
-      if (!st.first.length) return { r: { ok: false, status: 502 }, data: {}, text: "" };
+      if (!st.first.length) return { r: { ok: false, status: 502 }, data: {}, text: "empty answer" };
       return { r: out.r, ok: true, st };
     } catch (e) {
       clearTimeout(timer);
       try { c.abort(); } catch (_) {}
-      return { r: { ok: false, status: 0 }, data: {}, text: "" }; // silent or unreachable
+      return { r: { ok: false, status: 0 }, data: {}, text: "no answer in time" }; // silent or unreachable
     }
   };
 
@@ -203,18 +228,19 @@ module.exports = async (req, res) => {
         st.first = extract(st, value);
       }
       clearTimeout(timer);
-      if (!st.first.length) return { r: { ok: false, status: 502 }, data: {}, text: "" };
+      if (!st.first.length) return { r: { ok: false, status: 502 }, data: {}, text: "empty answer" };
       return { r, ok: true, st };
     } catch (e) {
       clearTimeout(timer);
       try { c.abort(); } catch (_) {}
-      return { r: { ok: false, status: 0 }, data: {}, text: "" };
+      return { r: { ok: false, status: 0 }, data: {}, text: "no answer in time" };
     }
   };
 
   try {
     let got = null, last = null;
     const dead = new Set();
+    const log = []; // what went wrong, per try, so you can see the real reason
     const TRIES = [{ t: "g", id: MODELS[0] }, ...PROVIDERS.map((p) => ({ t: "o", id: p.name, p })), ...MODELS.slice(1).map((m) => ({ t: "g", id: m }))];
     for (let i = 0; i < 12 && left() > 15000 && dead.size < TRIES.length; i++) {
       const tr = TRIES[i % TRIES.length];
@@ -223,17 +249,19 @@ module.exports = async (req, res) => {
       if (out.ok) { got = out; break; }
       last = out;
       const s = out.r.status;
+      log.push(tr.id + ": " + s + " " + String((out.data && out.data.error && (out.data.error.message || out.data.error)) || out.text || "no answer").replace(/\s+/g, " ").slice(0, 100));
       if ([400, 401, 403, 404, 413, 429].includes(s)) dead.add(tr.id); // this one cannot be used right now: move on to the next
       await sleep(600);
     }
 
     if (!got) {
+      const detail = " Details: " + log.slice(-6).join(" | ");
       const s = last ? last.r.status : 0;
       const data = (last && last.data) || {};
       if (dead.size >= TRIES.length && (s === 401 || s === 403 || s === 400 || s === 404))
-        return res.status(502).json({ error: (data.error && data.error.message) || ("The AI service refused the request (" + s + ").") });
-      if (s === 429) return res.status(429).json({ error: "Too many requests right now. Wait a minute and try again." });
-      return res.status(503).json({ error: PROVIDERS.length ? "All the free AIs are busy at this moment. Wait a minute and press Build again." : "Google’s AI is busy and no free backup AI is set up yet. Add a free GROQ_API_KEY or MISTRAL_API_KEY in Vercel (see the steps)." });
+        return res.status(502).json({ error: ((data.error && data.error.message) || ("The AI service refused the request (" + s + ").")) + detail });
+      if (s === 429) return res.status(429).json({ error: "Too many requests right now. Wait a minute and try again." + detail });
+      return res.status(503).json({ error: (PROVIDERS.length ? "All the AIs failed this time. Wait a minute and press Build again." : "Google’s AI failed and no free backup AI is set up yet. Add a free GROQ_API_KEY or MISTRAL_API_KEY in Vercel.") + detail });
     }
 
     // Stream the text to the browser as it arrives.
