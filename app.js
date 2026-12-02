@@ -33,6 +33,11 @@ function add(kind, text) {
 /* The preview frame is locked down for safety, so browser storage is blocked inside it.
    This small script gives the site a temporary in-memory storage so it still runs, and reports script errors. */
 const SHIM = "<script>(function(){function mk(){var m={};return{getItem:function(k){return Object.prototype.hasOwnProperty.call(m,k)?m[k]:null},setItem:function(k,v){m[k]=String(v)},removeItem:function(k){delete m[k]},clear:function(){m={}},key:function(i){return Object.keys(m)[i]||null},get length(){return Object.keys(m).length}}}['localStorage','sessionStorage'].forEach(function(n){try{window[n].getItem('x')}catch(e){try{Object.defineProperty(window,n,{value:mk(),configurable:true})}catch(_){}}});window.addEventListener('error',function(e){try{parent.postMessage({webly:1,type:'error',msg:String(e.message||'error')},'*')}catch(_){}});window.addEventListener('load',function(){setTimeout(function(){try{parent.postMessage({webly:1,type:'ready',len:((document.body&&document.body.innerText)||'').trim().length},'*')}catch(_){}},800)});['pushState','replaceState'].forEach(function(k){try{var o=history[k];history[k]=function(){try{return o.apply(history,arguments)}catch(e){}}}catch(_){}});try{document.cookie}catch(e){var ck='';try{Object.defineProperty(document,'cookie',{get:function(){return ck},set:function(v){ck=String(v)},configurable:true})}catch(_){}}})();<\/script>";
+
+/* Link guard: inside a site, only in-page links (#about) and full web links (https://...) may be followed.
+   A link like href="/" or href="/login" would otherwise jump into Webly itself and show the login page. */
+const LINKS = "<script>document.addEventListener('click',function(e){var a=e.target.closest&&e.target.closest('a');if(!a)return;var h=a.getAttribute('href')||'';if(h.charAt(0)==='#'||h==='')return;if(/^(https?:|mailto:|tel:)/i.test(h)){if(/^https?:/i.test(h))a.target='_blank';return}e.preventDefault()},true);document.addEventListener('submit',function(e){var f=e.target;var a=f&&f.getAttribute&&f.getAttribute('action');if(a&&!/^https?:/i.test(a))e.preventDefault()},true)<\/script>";
+
 let compat = false; // "full preview" mode, used only when the safe preview cannot draw a site
 function renderPreview(h) {
   $("frame").setAttribute("sandbox", "allow-scripts allow-forms allow-modals allow-popups" + (compat ? " allow-same-origin" : ""));
@@ -72,12 +77,12 @@ function setSite(h) {
 }
 
 $("open").onclick = () => {
-  const url = URL.createObjectURL(new Blob([inline(html)], { type: "text/html" }));
+  const url = URL.createObjectURL(new Blob([withPay(inline(html))], { type: "text/html" }));
   window.open(url, "_blank");
 };
 $("download").onclick = () => {
   const a = document.createElement("a");
-  a.href = URL.createObjectURL(new Blob([inline(html)], { type: "text/html" }));
+  a.href = URL.createObjectURL(new Blob([withPay(inline(html))], { type: "text/html" }));
   a.download = "my-site.html"; a.click();
 };
 
@@ -573,6 +578,6 @@ function payRuntime(PAY, PP) {
 }
 function withPay(h) {
   const j = (o) => JSON.stringify(o).replace(/</g, "\\u003c");
-  const s = "<script>(" + payRuntime.toString() + ")(" + j((cur && cur.pay) || {}) + "," + j((cur && cur.paypal) || null) + ")<\/script>";
+  const s = LINKS + "<script>(" + payRuntime.toString() + ")(" + j((cur && cur.pay) || {}) + "," + j((cur && cur.paypal) || null) + ")<\/script>";
   return /<\/body>/i.test(h) ? h.replace(/<\/body>/i, () => s + "</body>") : h + s;
 }
